@@ -87,6 +87,14 @@ provider_installation {
 
 Releasing and publishing to the registries is described in [PUBLISHING.md](PUBLISHING.md).
 
+### Crossplane
+
+The [Crossplane provider for Entrepot](https://github.com/entrepotproj/crossplane-provider) is
+generated from this provider with [Upjet](https://github.com/crossplane/upjet) and runs it
+in-process, through the exported package `xpprovider`. A schema or behaviour change here reaches
+Crossplane when that repository updates to the new release and regenerates. Keep `xpprovider.New`
+stable: it is a Go API.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).

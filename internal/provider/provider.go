@@ -19,12 +19,19 @@ import (
 var _ provider.Provider = (*entrepotProvider)(nil)
 
 type entrepotProvider struct {
-	version string
+	version   string
+	userAgent string
 }
 
 // New returns a provider factory.
 func New(version string) func() provider.Provider {
-	return func() provider.Provider { return &entrepotProvider{version: version} }
+	return NewWithUserAgent(version, "terraform-provider-entrepot/"+version)
+}
+
+// NewWithUserAgent returns a provider factory whose API client sends
+// userAgent, for programs that embed the provider (see package xpprovider).
+func NewWithUserAgent(version, userAgent string) func() provider.Provider {
+	return func() provider.Provider { return &entrepotProvider{version: version, userAgent: userAgent} }
 }
 
 type providerModel struct {
@@ -110,7 +117,7 @@ func (p *entrepotProvider) Configure(ctx context.Context, req provider.Configure
 		CACertPEM:          cfg.CACertPEM.ValueString(),
 		InsecureSkipVerify: cfg.InsecureSkipVerify.ValueBool(),
 		Timeout:            timeout,
-		UserAgent:          "terraform-provider-entrepot/" + p.version,
+		UserAgent:          p.userAgent,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid provider configuration", err.Error())
