@@ -436,8 +436,12 @@ func (r *repositoryResource) fromAPI(ctx context.Context, rp *client.Repository,
 	}
 	m.Proxy = types.ObjectNull(proxyAttrTypes)
 	if p := rp.Proxy; p != nil {
+		// The server drops trailing slashes from the remote URL; keep the
+		// configured spelling.
+		remoteURL := sameSpelling(oldProxy.RemoteURL, types.StringValue(p.RemoteUrl),
+			func(s string) string { return strings.TrimRight(s, "/") })
 		m.Proxy = objectFrom(ctx, proxyAttrTypes, proxyModel{
-			RemoteURL: types.StringValue(p.RemoteUrl), Username: strValOrEmpty(p.Username), Password: password,
+			RemoteURL: remoteURL, Username: strValOrEmpty(p.Username), Password: password,
 			MetadataTTLSeconds: intValNonZero(p.MetadataTtlSeconds), ContentTTLSeconds: intValNonZero(p.ContentTtlSeconds),
 			NegativeCacheTTLSeconds: intValNonZero(p.NegativeCacheTtlSeconds), RoutingRule: strValOrEmpty(p.RoutingRule),
 		}, diags)

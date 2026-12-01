@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
@@ -109,6 +110,36 @@ resource "entrepot_repository" "docker" {
 					plancheck.ExpectResourceAction("entrepot_repository.docker", plancheck.ResourceActionCreate),
 				}},
 			},
+		},
+	})
+}
+
+// The server drops a remote URL's trailing slash; the configured spelling is
+// kept, so there is no perpetual diff (or inconsistent result after apply).
+func TestAccRepositoryProxyRemoteURLTrailingSlash(t *testing.T) {
+	s := testServer(t)
+	name := "files-" + randSuffix()
+	cfg := s.ProviderBlock() + fmt.Sprintf(`
+resource "entrepot_repository" "test" {
+  name       = %q
+  format     = "raw"
+  kind       = "proxy"
+  blob_store = "default"
+  proxy      = { remote_url = "https://downloads.example.com/files/" }
+}
+`, name)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6Factories,
+		Steps: []resource.TestStep{
+			{Config: cfg, Check: resource.TestCheckResourceAttr("entrepot_repository.test", "proxy.remote_url",
+				"https://downloads.example.com/files/")},
+			{Config: cfg, PlanOnly: true},
+			{ResourceName: "entrepot_repository.test", ImportState: true, ImportStateId: name, ImportStateCheck: func(states []*terraform.InstanceState) error {
+				if got := states[0].Attributes["proxy.remote_url"]; got != "https://downloads.example.com/files" {
+					return fmt.Errorf("imported remote_url = %q, want the server's spelling", got)
+				}
+				return nil
+			}},
 		},
 	})
 }
