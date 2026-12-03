@@ -274,6 +274,66 @@ resource "entrepot_scanner" "test" {
 	})
 }
 
+func TestAccScannerClamAV(t *testing.T) {
+	s := testServer(t)
+	requireClamAV(t, s)
+	name := "clam-" + randSuffix()
+	cfg := func(body string) string {
+		return s.ProviderBlock() + fmt.Sprintf(`
+resource "entrepot_scanner" "test" {
+  name = %q
+  type = "clamav"
+  rescan_interval_hours = 24
+  clamav = {
+%s
+  }
+}`, name, body)
+	}
+	// The server trims the URL's trailing slash and the PEM's final newline;
+	// the configured spellings are kept, so there is no perpetual diff.
+	full := cfg(fmt.Sprintf(`
+    url              = "http://clamav.example.internal:9000/"
+    timeout_seconds  = 900
+    concurrency      = 4
+    max_file_size_mb = 2000
+    ca_certificate   = <<-EOT
+%sEOT`, testCertPEM(t)))
+	minimal := cfg(`    url = "http://clamav.example.internal:9000"`)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6Factories,
+		Steps: []resource.TestStep{
+			{
+				Config: full,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("entrepot_scanner.test", "type", "clamav"),
+					resource.TestCheckResourceAttr("entrepot_scanner.test", "clamav.url", "http://clamav.example.internal:9000/"),
+					resource.TestCheckResourceAttr("entrepot_scanner.test", "clamav.timeout_seconds", "900"),
+					resource.TestCheckResourceAttr("entrepot_scanner.test", "clamav.concurrency", "4"),
+					resource.TestCheckResourceAttr("entrepot_scanner.test", "clamav.max_file_size_mb", "2000"),
+					resource.TestCheckResourceAttrSet("entrepot_scanner.test", "clamav.ca_certificate"),
+					resource.TestCheckNoResourceAttr("entrepot_scanner.test", "metadefender"),
+				),
+			},
+			{Config: full, PlanOnly: true},
+			// In-place update; unset settings go back to the server defaults.
+			{
+				Config: minimal,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("entrepot_scanner.test", plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("entrepot_scanner.test", "clamav.url", "http://clamav.example.internal:9000"),
+					resource.TestCheckNoResourceAttr("entrepot_scanner.test", "clamav.concurrency"),
+					resource.TestCheckNoResourceAttr("entrepot_scanner.test", "clamav.max_file_size_mb"),
+					resource.TestCheckNoResourceAttr("entrepot_scanner.test", "clamav.ca_certificate"),
+				),
+			},
+			{Config: minimal, PlanOnly: true},
+			{ResourceName: "entrepot_scanner.test", ImportState: true, ImportStateId: name, ImportStateVerify: true},
+		},
+	})
+}
+
 func TestAccScannerValidation(t *testing.T) {
 	s := testServer(t)
 	resource.Test(t, resource.TestCase{
@@ -312,6 +372,32 @@ resource "entrepot_scanner" "bad" {
   type = "metadefender"
 }`,
 				ExpectError: regexpMust(`requires metadefender`),
+			},
+			{
+				Config: s.ProviderBlock() + `
+resource "entrepot_scanner" "bad" {
+  name = "missing-clamav"
+  type = "clamav"
+}`,
+				ExpectError: regexpMust(`requires clamav`),
+			},
+			{
+				Config: s.ProviderBlock() + `
+resource "entrepot_scanner" "bad" {
+  name   = "clamav-on-trivy"
+  type   = "trivy"
+  clamav = { url = "http://clamav:9000" }
+}`,
+				ExpectError: regexpMust(`(?s)Settings do not match the scanner type.*only valid for type = "clamav"`),
+			},
+			{
+				Config: s.ProviderBlock() + `
+resource "entrepot_scanner" "bad" {
+  name   = "clamav-concurrency"
+  type   = "clamav"
+  clamav = { url = "http://clamav:9000", concurrency = 99 }
+}`,
+				ExpectError: regexpMust(`(?s)concurrency.*between 1 and 16`),
 			},
 			{
 				Config: s.ProviderBlock() + `

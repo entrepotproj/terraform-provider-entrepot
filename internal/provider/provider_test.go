@@ -53,6 +53,29 @@ func requireScanFeatures(t *testing.T, s *acctest.Server) {
 
 // requireDockerHost skips tests of Docker repository hostnames (Entrepot
 // 1.3.1) when the test server is older: it rejects the unknown setting.
+// requireClamAV skips the test on servers without ClamAV scanners
+// (Entrepot 1.5.0).
+func requireClamAV(t *testing.T, s *acctest.Server) {
+	t.Helper()
+	ctx := context.Background()
+	name := "probe-" + randSuffix()
+	res, err := s.API.CreateScannerWithResponse(ctx, client.ScannerInput{Name: name, Type: client.ScannerType("clamav"),
+		Clamav: &client.ClamAVSettings{Url: "http://clamav.probe.invalid:9000"}})
+	if err != nil {
+		t.Fatalf("probe the server for ClamAV scanners: %v", err)
+	}
+	switch res.StatusCode() {
+	case http.StatusCreated:
+		if _, err := s.API.DeleteScannerWithResponse(ctx, name); err != nil {
+			t.Fatalf("delete probe scanner: %v", err)
+		}
+	case http.StatusBadRequest:
+		t.Skip("requires Entrepot 1.5.0 or later (ClamAV scanners)")
+	default:
+		t.Fatalf("probe the server for ClamAV scanners: HTTP %d: %s", res.StatusCode(), res.Body)
+	}
+}
+
 func requireDockerHost(t *testing.T, s *acctest.Server) {
 	t.Helper()
 	ctx := context.Background()

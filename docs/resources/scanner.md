@@ -3,13 +3,13 @@
 page_title: "entrepot_scanner Resource - entrepot"
 subcategory: ""
 description: |-
-  A vulnerability scanner that repositories can use through their scan.scanners setting. trivy and grype run the CLI on the Entrepot server (Trivy optionally in client/server mode); webhook delegates scans to an external service that calls back with results; metadefender sends the files of each package (and the layers of Docker images) to OPSWAT MetaDefender Core for malware analysis (Entrepot 1.2.0 or later).
+  A vulnerability scanner that repositories can use through their scan.scanners setting. trivy and grype run the CLI on the Entrepot server (Trivy optionally in client/server mode); webhook delegates scans to an external service that calls back with results; metadefender sends the files of each package (and the layers of Docker images) to OPSWAT MetaDefender Core for malware analysis (Entrepot 1.2.0 or later); clamav sends them to ClamAV through a clamav-rest service, each file and Docker layer on its own (Entrepot 1.5.0 or later).
   A scanner cannot be deleted while a repository uses it: remove it from the repositories' scan.scanners first (Terraform does this in the right order when the repository references the scanner resource).
 ---
 
 # entrepot_scanner (Resource)
 
-A vulnerability scanner that repositories can use through their `scan.scanners` setting. `trivy` and `grype` run the CLI on the Entrepot server (Trivy optionally in client/server mode); `webhook` delegates scans to an external service that calls back with results; `metadefender` sends the files of each package (and the layers of Docker images) to OPSWAT MetaDefender Core for malware analysis (Entrepot 1.2.0 or later).
+A vulnerability scanner that repositories can use through their `scan.scanners` setting. `trivy` and `grype` run the CLI on the Entrepot server (Trivy optionally in client/server mode); `webhook` delegates scans to an external service that calls back with results; `metadefender` sends the files of each package (and the layers of Docker images) to OPSWAT MetaDefender Core for malware analysis (Entrepot 1.2.0 or later); `clamav` sends them to ClamAV through a clamav-rest service, each file and Docker layer on its own (Entrepot 1.5.0 or later).
 
 A scanner cannot be deleted while a repository uses it: remove it from the repositories' `scan.scanners` first (Terraform does this in the right order when the repository references the scanner resource).
 
@@ -59,6 +59,20 @@ resource "entrepot_scanner" "metadefender" {
   }
 }
 
+# ClamAV through a clamav-rest service (the Helm chart's scanning.clamav, or
+# your own): every package file, and every Docker layer on its own. Set
+# max_file_size_mb to the service's MAX_FILE_SIZE. Requires Entrepot 1.5.0 or
+# later.
+resource "entrepot_scanner" "clamav" {
+  name                  = "clamav"
+  type                  = "clamav"
+  rescan_interval_hours = 24
+  clamav = {
+    url              = "http://entrepot-clamav.entrepot.svc:9000"
+    max_file_size_mb = 2000
+  }
+}
+
 variable "trivy_token" {
   type      = string
   sensitive = true
@@ -81,10 +95,11 @@ variable "metadefender_api_key" {
 ### Required
 
 - `name` (String) Scanner name. Changing it forces a new scanner.
-- `type` (String) `trivy`, `grype`, `webhook` or `metadefender`. Changing it forces a new scanner.
+- `type` (String) `trivy`, `grype`, `webhook`, `metadefender` or `clamav`. Changing it forces a new scanner.
 
 ### Optional
 
+- `clamav` (Attributes) Settings for `type = "clamav"` (required for that type): ClamAV through a [clamav-rest](https://github.com/ajilach/clamav-rest) service. Every file of a component, and every layer of a Docker image, is scanned on its own. Requires Entrepot 1.5.0 or later. (see [below for nested schema](#nestedatt--clamav))
 - `enabled` (Boolean) Disabled scanners are skipped. Default `true`.
 - `grype` (Attributes) Settings for `type = "grype"`. May be omitted to use the defaults. (see [below for nested schema](#nestedatt--grype))
 - `metadefender` (Attributes) Settings for `type = "metadefender"` (required for that type): an OPSWAT MetaDefender Core server (REST API v5). Requires Entrepot 1.2.0 or later. (see [below for nested schema](#nestedatt--metadefender))
@@ -95,6 +110,21 @@ variable "metadefender_api_key" {
 ### Read-Only
 
 - `id` (String) Same as `name`.
+
+<a id="nestedatt--clamav"></a>
+### Nested Schema for `clamav`
+
+Required:
+
+- `url` (String) clamav-rest base URL, e.g. `http://clamav:9000`.
+
+Optional:
+
+- `ca_certificate` (String) PEM certificates to trust for an `https` `url`, when it uses an internal CA.
+- `concurrency` (Number) Files of a component scanned at once (server default 2, at most 16).
+- `max_file_size_mb` (Number) Files larger than this are not sent and their scan fails (no limit when unset). Set it to the service's `MAX_FILE_SIZE` (at most 2000 for ClamAV).
+- `timeout_seconds` (Number) Time allowed to scan all files of a component, in seconds (server default 600).
+
 
 <a id="nestedatt--grype"></a>
 ### Nested Schema for `grype`
