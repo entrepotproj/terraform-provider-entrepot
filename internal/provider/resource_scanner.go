@@ -45,6 +45,7 @@ type scannerModel struct {
 	Grype               types.Object `tfsdk:"grype"`
 	Webhook             types.Object `tfsdk:"webhook"`
 	MetaDefender        types.Object `tfsdk:"metadefender"`
+	ClamAV              types.Object `tfsdk:"clamav"`
 }
 
 type trivyModel struct {
@@ -79,6 +80,14 @@ type metadefenderModel struct {
 	CACertificate     types.String `tfsdk:"ca_certificate"`
 }
 
+type clamavModel struct {
+	URL            types.String `tfsdk:"url"`
+	TimeoutSeconds types.Int64  `tfsdk:"timeout_seconds"`
+	Concurrency    types.Int64  `tfsdk:"concurrency"`
+	MaxFileSizeMB  types.Int64  `tfsdk:"max_file_size_mb"`
+	CACertificate  types.String `tfsdk:"ca_certificate"`
+}
+
 var (
 	trivyAttrTypes = map[string]attr.Type{
 		"binary": types.StringType, "server_url": types.StringType, "server_token": types.StringType,
@@ -94,6 +103,10 @@ var (
 		"url": types.StringType, "api_key": types.StringType, "rule": types.StringType,
 		"timeout_seconds": types.Int64Type, "concurrency": types.Int64Type, "hash_lookup": types.BoolType,
 		"max_result_age_hours": types.Int64Type, "web_url": types.StringType, "ca_certificate": types.StringType,
+	}
+	clamavAttrTypes = map[string]attr.Type{
+		"url": types.StringType, "timeout_seconds": types.Int64Type, "concurrency": types.Int64Type,
+		"max_file_size_mb": types.Int64Type, "ca_certificate": types.StringType,
 	}
 )
 
@@ -120,7 +133,8 @@ func (r *scannerResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"`trivy` and `grype` run the CLI on the Entrepot server (Trivy optionally in client/server mode); " +
 			"`webhook` delegates scans to an external service that calls back with results; " +
 			"`metadefender` sends the files of each package (and the layers of Docker images) to OPSWAT MetaDefender Core " +
-			"for malware analysis (Entrepot 1.2.0 or later).\n\n" +
+			"for malware analysis (Entrepot 1.2.0 or later); `clamav` sends them to ClamAV through a clamav-rest service, " +
+			"each file and Docker layer on its own (Entrepot 1.5.0 or later).\n\n" +
 			"A scanner cannot be deleted while a repository uses it: remove it from the repositories' `scan.scanners` " +
 			"first (Terraform does this in the right order when the repository references the scanner resource).",
 		Attributes: map[string]schema.Attribute{
@@ -130,9 +144,9 @@ func (r *scannerResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 				MarkdownDescription: "Scanner name. Changing it forces a new scanner."},
 			"type": schema.StringAttribute{Required: true,
-				Validators:          []validator.String{stringvalidator.OneOf("trivy", "grype", "webhook", "metadefender")},
+				Validators:          []validator.String{stringvalidator.OneOf("trivy", "grype", "webhook", "metadefender", "clamav")},
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
-				MarkdownDescription: "`trivy`, `grype`, `webhook` or `metadefender`. Changing it forces a new scanner."},
+				MarkdownDescription: "`trivy`, `grype`, `webhook`, `metadefender` or `clamav`. Changing it forces a new scanner."},
 			"enabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true),
 				MarkdownDescription: "Disabled scanners are skipped. Default `true`."},
 			"rescan_interval_hours": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(0),
@@ -198,6 +212,26 @@ func (r *scannerResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 						MarkdownDescription: "PEM certificates to trust for `url`, when it uses an internal CA."},
 				},
 			},
+			"clamav": schema.SingleNestedAttribute{Optional: true,
+				MarkdownDescription: "Settings for `type = \"clamav\"` (required for that type): ClamAV through a " +
+					"[clamav-rest](https://github.com/ajilach/clamav-rest) service. Every file of a component, and every layer of " +
+					"a Docker image, is scanned on its own. Requires Entrepot 1.5.0 or later.",
+				Attributes: map[string]schema.Attribute{
+					"url": schema.StringAttribute{Required: true,
+						Validators:          []validator.String{stringvalidator.RegexMatches(httpURLRE, "must be an http(s) URL")},
+						MarkdownDescription: "clamav-rest base URL, e.g. `http://clamav:9000`."},
+					"timeout_seconds": timeout("Time allowed to scan all files of a component, in seconds (server default 600)."),
+					"concurrency": schema.Int64Attribute{Optional: true,
+						Validators:          []validator.Int64{int64validator.Between(1, 16)},
+						MarkdownDescription: "Files of a component scanned at once (server default 2, at most 16)."},
+					"max_file_size_mb": schema.Int64Attribute{Optional: true,
+						Validators: []validator.Int64{int64validator.Between(1, 4096)},
+						MarkdownDescription: "Files larger than this are not sent and their scan fails (no limit when unset). " +
+							"Set it to the service's `MAX_FILE_SIZE` (at most 2000 for ClamAV)."},
+					"ca_certificate": schema.StringAttribute{Optional: true,
+						MarkdownDescription: "PEM certificates to trust for an `https` `url`, when it uses an internal CA."},
+				},
+			},
 		},
 	}
 }
@@ -209,7 +243,8 @@ func (r *scannerResource) ValidateConfig(ctx context.Context, req resource.Valid
 		return
 	}
 	typ := m.Type.ValueString()
-	for name, o := range map[string]types.Object{"trivy": m.Trivy, "grype": m.Grype, "webhook": m.Webhook, "metadefender": m.MetaDefender} {
+	for name, o := range map[string]types.Object{"trivy": m.Trivy, "grype": m.Grype, "webhook": m.Webhook, "metadefender": m.MetaDefender,
+		"clamav": m.ClamAV} {
 		if name != typ && !o.IsNull() {
 			resp.Diagnostics.AddAttributeError(path.Root(name), "Settings do not match the scanner type",
 				name+" settings are only valid for type = \""+name+"\" (this scanner has type = \""+typ+"\")")
@@ -221,6 +256,9 @@ func (r *scannerResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if typ == "metadefender" && m.MetaDefender.IsNull() {
 		resp.Diagnostics.AddAttributeError(path.Root("metadefender"), "Missing MetaDefender settings",
 			`type = "metadefender" requires metadefender`)
+	}
+	if typ == "clamav" && m.ClamAV.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("clamav"), "Missing ClamAV settings", `type = "clamav" requires clamav`)
 	}
 }
 
@@ -253,6 +291,11 @@ func (r *scannerResource) input(ctx context.Context, m *scannerModel, diags *dia
 		in.Metadefender = &client.MetaDefenderSettings{Url: md.URL.ValueString(), ApiKey: strPtr(md.APIKey), Rule: strPtr(md.Rule),
 			TimeoutSeconds: intPtr(md.TimeoutSeconds), Concurrency: intPtr(md.Concurrency), HashLookup: boolPtr(md.HashLookup),
 			MaxResultAgeHours: intPtr(md.MaxResultAgeHours), WebUrl: strPtr(md.WebURL), CaCertificate: strPtr(md.CACertificate)}
+	}
+	var cv clamavModel
+	if objectAs(ctx, m.ClamAV, &cv, diags) {
+		in.Clamav = &client.ClamAVSettings{Url: cv.URL.ValueString(), TimeoutSeconds: intPtr(cv.TimeoutSeconds),
+			Concurrency: intPtr(cv.Concurrency), MaxFileSizeMb: intPtr(cv.MaxFileSizeMB), CaCertificate: strPtr(cv.CACertificate)}
 	}
 	return in
 }
@@ -327,6 +370,21 @@ func (r *scannerResource) fromAPI(ctx context.Context, sc *client.Scanner, m *sc
 			nm.CACertificate = sameSpelling(oldM.CACertificate, nm.CACertificate, strings.TrimSpace)
 		}
 		m.MetaDefender = objectFrom(ctx, metadefenderAttrTypes, nm, diags)
+	}
+
+	var oldC clamavModel
+	hadC := objectAs(ctx, m.ClamAV, &oldC, diags)
+	m.ClamAV = types.ObjectNull(clamavAttrTypes)
+	if c := sc.Clamav; c != nil {
+		nc := clamavModel{URL: types.StringValue(c.Url), TimeoutSeconds: intValNonZero(c.TimeoutSeconds),
+			Concurrency: intValNonZero(c.Concurrency), MaxFileSizeMB: intValNonZero(c.MaxFileSizeMb),
+			CACertificate: strValOrEmpty(c.CaCertificate)}
+		if hadC {
+			// The server trims whitespace (and trailing slashes from url).
+			nc.URL = sameSpelling(oldC.URL, nc.URL, func(s string) string { return strings.TrimRight(strings.TrimSpace(s), "/") })
+			nc.CACertificate = sameSpelling(oldC.CACertificate, nc.CACertificate, strings.TrimSpace)
+		}
+		m.ClamAV = objectFrom(ctx, clamavAttrTypes, nc, diags)
 	}
 }
 
