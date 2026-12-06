@@ -43,15 +43,17 @@ resource "entrepot_scanner" "metadefender" {
 
 # ClamAV through a clamav-rest service (the Helm chart's scanning.clamav, or
 # your own): every package file, and every Docker layer on its own. Set
-# max_file_size_mb to the service's MAX_FILE_SIZE. Requires Entrepot 1.5.0 or
-# later.
+# max_file_size_mb to the service's MAX_FILE_SIZE, and max_signature_age_hours
+# so scans fail when signature updates stop. Requires Entrepot 1.5.0 or later
+# (max_signature_age_hours: 1.6.0).
 resource "entrepot_scanner" "clamav" {
   name                  = "clamav"
   type                  = "clamav"
   rescan_interval_hours = 24
   clamav = {
-    url              = "http://entrepot-clamav.entrepot.svc:9000"
-    max_file_size_mb = 2000
+    url                     = "http://entrepot-clamav.entrepot.svc:9000"
+    max_file_size_mb        = 2000
+    max_signature_age_hours = 48
   }
 }
 

@@ -61,15 +61,17 @@ resource "entrepot_scanner" "metadefender" {
 
 # ClamAV through a clamav-rest service (the Helm chart's scanning.clamav, or
 # your own): every package file, and every Docker layer on its own. Set
-# max_file_size_mb to the service's MAX_FILE_SIZE. Requires Entrepot 1.5.0 or
-# later.
+# max_file_size_mb to the service's MAX_FILE_SIZE, and max_signature_age_hours
+# so scans fail when signature updates stop. Requires Entrepot 1.5.0 or later
+# (max_signature_age_hours: 1.6.0).
 resource "entrepot_scanner" "clamav" {
   name                  = "clamav"
   type                  = "clamav"
   rescan_interval_hours = 24
   clamav = {
-    url              = "http://entrepot-clamav.entrepot.svc:9000"
-    max_file_size_mb = 2000
+    url                     = "http://entrepot-clamav.entrepot.svc:9000"
+    max_file_size_mb        = 2000
+    max_signature_age_hours = 48
   }
 }
 
@@ -123,6 +125,7 @@ Optional:
 - `ca_certificate` (String) PEM certificates to trust for an `https` `url`, when it uses an internal CA.
 - `concurrency` (Number) Files of a component scanned at once (server default 2, at most 16).
 - `max_file_size_mb` (Number) Files larger than this are not sent and their scan fails (no limit when unset). Set it to the service's `MAX_FILE_SIZE` (at most 2000 for ClamAV).
+- `max_signature_age_hours` (Number) Scans, and the scanner test, fail while the service's signatures are older than this many hours (no limit when unset), so components stay blocked (with `block_on_error`) when signature updates stop. ClamAV publishes signatures at least daily: 48 is a good value. Requires Entrepot 1.6.0 or later.
 - `timeout_seconds` (Number) Time allowed to scan all files of a component, in seconds (server default 600).
 
 
