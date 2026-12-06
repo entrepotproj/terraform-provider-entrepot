@@ -334,6 +334,50 @@ resource "entrepot_scanner" "test" {
 	})
 }
 
+// max_signature_age_hours (Entrepot 1.6.0): set, changed in place, removed
+// and imported.
+func TestAccScannerClamAVSignatureAge(t *testing.T) {
+	s := testServer(t)
+	requireClamAVSignatureAge(t, s)
+	name := "clam-age-" + randSuffix()
+	cfg := func(extra string) string {
+		return s.ProviderBlock() + fmt.Sprintf(`
+resource "entrepot_scanner" "test" {
+  name = %q
+  type = "clamav"
+  clamav = {
+    url = "http://clamav.example.internal:9000"
+%s
+  }
+}`, name, extra)
+	}
+	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		plancheck.ExpectResourceAction("entrepot_scanner.test", plancheck.ResourceActionUpdate),
+	}}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6Factories,
+		Steps: []resource.TestStep{
+			{
+				Config: cfg(`    max_signature_age_hours = 48`),
+				Check:  resource.TestCheckResourceAttr("entrepot_scanner.test", "clamav.max_signature_age_hours", "48"),
+			},
+			{Config: cfg(`    max_signature_age_hours = 48`), PlanOnly: true},
+			{
+				Config:           cfg(`    max_signature_age_hours = 72`),
+				ConfigPlanChecks: update,
+				Check:            resource.TestCheckResourceAttr("entrepot_scanner.test", "clamav.max_signature_age_hours", "72"),
+			},
+			{ResourceName: "entrepot_scanner.test", ImportState: true, ImportStateId: name, ImportStateVerify: true},
+			{
+				Config:           cfg(""),
+				ConfigPlanChecks: update,
+				Check:            resource.TestCheckNoResourceAttr("entrepot_scanner.test", "clamav.max_signature_age_hours"),
+			},
+			{Config: cfg(""), PlanOnly: true},
+		},
+	})
+}
+
 func TestAccScannerValidation(t *testing.T) {
 	s := testServer(t)
 	resource.Test(t, resource.TestCase{
@@ -398,6 +442,15 @@ resource "entrepot_scanner" "bad" {
   clamav = { url = "http://clamav:9000", concurrency = 99 }
 }`,
 				ExpectError: regexpMust(`(?s)concurrency.*between 1 and 16`),
+			},
+			{
+				Config: s.ProviderBlock() + `
+resource "entrepot_scanner" "bad" {
+  name   = "clamav-signature-age"
+  type   = "clamav"
+  clamav = { url = "http://clamav:9000", max_signature_age_hours = 0 }
+}`,
+				ExpectError: regexpMust(`(?s)max_signature_age_hours.*between 1 and 8760`),
 			},
 			{
 				Config: s.ProviderBlock() + `

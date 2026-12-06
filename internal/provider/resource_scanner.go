@@ -85,7 +85,9 @@ type clamavModel struct {
 	TimeoutSeconds types.Int64  `tfsdk:"timeout_seconds"`
 	Concurrency    types.Int64  `tfsdk:"concurrency"`
 	MaxFileSizeMB  types.Int64  `tfsdk:"max_file_size_mb"`
-	CACertificate  types.String `tfsdk:"ca_certificate"`
+	// MaxSignatureAgeHours needs Entrepot 1.6.0.
+	MaxSignatureAgeHours types.Int64  `tfsdk:"max_signature_age_hours"`
+	CACertificate        types.String `tfsdk:"ca_certificate"`
 }
 
 var (
@@ -106,7 +108,7 @@ var (
 	}
 	clamavAttrTypes = map[string]attr.Type{
 		"url": types.StringType, "timeout_seconds": types.Int64Type, "concurrency": types.Int64Type,
-		"max_file_size_mb": types.Int64Type, "ca_certificate": types.StringType,
+		"max_file_size_mb": types.Int64Type, "max_signature_age_hours": types.Int64Type, "ca_certificate": types.StringType,
 	}
 )
 
@@ -228,6 +230,12 @@ func (r *scannerResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 						Validators: []validator.Int64{int64validator.Between(1, 4096)},
 						MarkdownDescription: "Files larger than this are not sent and their scan fails (no limit when unset). " +
 							"Set it to the service's `MAX_FILE_SIZE` (at most 2000 for ClamAV)."},
+					"max_signature_age_hours": schema.Int64Attribute{Optional: true,
+						Validators: []validator.Int64{int64validator.Between(1, 8760)},
+						MarkdownDescription: "Scans, and the scanner test, fail while the service's signatures are older than " +
+							"this many hours (no limit when unset), so components stay blocked (with `block_on_error`) when " +
+							"signature updates stop. ClamAV publishes signatures at least daily: 48 is a good value. " +
+							"Requires Entrepot 1.6.0 or later."},
 					"ca_certificate": schema.StringAttribute{Optional: true,
 						MarkdownDescription: "PEM certificates to trust for an `https` `url`, when it uses an internal CA."},
 				},
@@ -295,7 +303,8 @@ func (r *scannerResource) input(ctx context.Context, m *scannerModel, diags *dia
 	var cv clamavModel
 	if objectAs(ctx, m.ClamAV, &cv, diags) {
 		in.Clamav = &client.ClamAVSettings{Url: cv.URL.ValueString(), TimeoutSeconds: intPtr(cv.TimeoutSeconds),
-			Concurrency: intPtr(cv.Concurrency), MaxFileSizeMb: intPtr(cv.MaxFileSizeMB), CaCertificate: strPtr(cv.CACertificate)}
+			Concurrency: intPtr(cv.Concurrency), MaxFileSizeMb: intPtr(cv.MaxFileSizeMB),
+			MaxSignatureAgeHours: intPtr(cv.MaxSignatureAgeHours), CaCertificate: strPtr(cv.CACertificate)}
 	}
 	return in
 }
@@ -378,7 +387,7 @@ func (r *scannerResource) fromAPI(ctx context.Context, sc *client.Scanner, m *sc
 	if c := sc.Clamav; c != nil {
 		nc := clamavModel{URL: types.StringValue(c.Url), TimeoutSeconds: intValNonZero(c.TimeoutSeconds),
 			Concurrency: intValNonZero(c.Concurrency), MaxFileSizeMB: intValNonZero(c.MaxFileSizeMb),
-			CACertificate: strValOrEmpty(c.CaCertificate)}
+			MaxSignatureAgeHours: intValNonZero(c.MaxSignatureAgeHours), CACertificate: strValOrEmpty(c.CaCertificate)}
 		if hadC {
 			// The server trims whitespace (and trailing slashes from url).
 			nc.URL = sameSpelling(oldC.URL, nc.URL, func(s string) string { return strings.TrimRight(strings.TrimSpace(s), "/") })

@@ -51,8 +51,6 @@ func requireScanFeatures(t *testing.T, s *acctest.Server) {
 	}
 }
 
-// requireDockerHost skips tests of Docker repository hostnames (Entrepot
-// 1.3.1) when the test server is older: it rejects the unknown setting.
 // requireClamAV skips the test on servers without ClamAV scanners
 // (Entrepot 1.5.0).
 func requireClamAV(t *testing.T, s *acctest.Server) {
@@ -76,6 +74,29 @@ func requireClamAV(t *testing.T, s *acctest.Server) {
 	}
 }
 
+// requireClamAVSignatureAge skips the test on servers without
+// clamav.maxSignatureAgeHours (Entrepot 1.6.0): older ones ignore it.
+func requireClamAVSignatureAge(t *testing.T, s *acctest.Server) {
+	t.Helper()
+	requireClamAV(t, s)
+	ctx := context.Background()
+	name := "probe-" + randSuffix()
+	age := 48
+	res, err := s.API.CreateScannerWithResponse(ctx, client.ScannerInput{Name: name, Type: client.ScannerType("clamav"),
+		Clamav: &client.ClamAVSettings{Url: "http://clamav.probe.invalid:9000", MaxSignatureAgeHours: &age}})
+	if err != nil || res.JSON201 == nil {
+		t.Fatalf("probe the server for clamav.maxSignatureAgeHours: %v %s", err, res.Body)
+	}
+	if _, err := s.API.DeleteScannerWithResponse(ctx, name); err != nil {
+		t.Fatalf("delete probe scanner: %v", err)
+	}
+	if c := res.JSON201.Clamav; c == nil || c.MaxSignatureAgeHours == nil {
+		t.Skip("requires Entrepot 1.6.0 or later (clamav.maxSignatureAgeHours)")
+	}
+}
+
+// requireDockerHost skips tests of Docker repository hostnames (Entrepot
+// 1.3.1) when the test server is older: it rejects the unknown setting.
 func requireDockerHost(t *testing.T, s *acctest.Server) {
 	t.Helper()
 	ctx := context.Background()
