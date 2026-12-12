@@ -121,6 +121,7 @@ Read-Only:
 
 Read-Only:
 
+- `background_scanners` (List of String) Scanners downloads don't wait for; their findings still quarantine (empty before Entrepot 1.7.0).
 - `block_on_error` (Boolean) Whether downloads of components whose latest scan failed are blocked (fail closed).
 - `block_until_scanned` (Boolean) Whether downloads are blocked until the first scan completes.
 - `distro` (String) Apt/Yum distribution used for vulnerability matching.

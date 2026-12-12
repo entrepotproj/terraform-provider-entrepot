@@ -66,6 +66,29 @@ resource "entrepot_repository" "docker_hub" {
   }
 }
 
+# Images pulled from GHCR are checked by ClamAV before they are served, and
+# by MetaDefender in the background: a pull doesn't wait for MetaDefender,
+# which can take minutes on large images, but its findings still quarantine
+# the image so later pulls are blocked. background_scanners requires Entrepot
+# 1.7.0 or later.
+resource "entrepot_repository" "ghcr" {
+  name       = "ghcr"
+  format     = "docker"
+  kind       = "proxy"
+  blob_store = "default"
+  proxy = {
+    remote_url = "https://ghcr.io"
+  }
+  scan = {
+    scanners            = ["clamav", "metadefender"]
+    background_scanners = ["metadefender"]
+    mode                = "quarantine"
+    block_until_scanned = true
+    hold_seconds        = 300
+    block_on_error      = true
+  }
+}
+
 # Internal packages, published by CI.
 resource "entrepot_repository" "npm_internal" {
   name             = "npm-internal"
@@ -218,6 +241,7 @@ Optional:
 
 Optional:
 
+- `background_scanners` (List of String) Scanners (from `scanners`) that run in the background: `block_until_scanned` and `hold_seconds` don't wait for them and `block_on_error` ignores their errors. Their findings still quarantine the component once they finish, so later downloads are blocked. For slow scanners such as MetaDefender on large images. Server default: none. Requires Entrepot 1.7.0 or later.
 - `block_on_error` (Boolean) Quarantine mode: fail closed, blocking downloads of components whose latest scan failed until a retry succeeds. Verdicts become strict: a component stays pending until every selected scanner has scanned its current content. Server default: false. Requires Entrepot 1.2.0 or later.
 - `block_until_scanned` (Boolean) Quarantine mode: block downloads of components that have not been scanned yet. Server default: false.
 - `distro` (String) Apt/Yum: distribution for vulnerability matching, e.g. `debian-12`, `rocky-9`.

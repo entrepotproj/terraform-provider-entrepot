@@ -2,8 +2,10 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
@@ -102,15 +104,16 @@ type groupModel struct {
 }
 
 type scanModel struct {
-	Scanners          types.List   `tfsdk:"scanners"`
-	Mode              types.String `tfsdk:"mode"`
-	SeverityThreshold types.String `tfsdk:"severity_threshold"`
-	OnUpload          types.Bool   `tfsdk:"on_upload"`
-	OnProxyFetch      types.Bool   `tfsdk:"on_proxy_fetch"`
-	BlockUntilScanned types.Bool   `tfsdk:"block_until_scanned"`
-	HoldSeconds       types.Int64  `tfsdk:"hold_seconds"`
-	BlockOnError      types.Bool   `tfsdk:"block_on_error"`
-	Distro            types.String `tfsdk:"distro"`
+	Scanners           types.List   `tfsdk:"scanners"`
+	Mode               types.String `tfsdk:"mode"`
+	SeverityThreshold  types.String `tfsdk:"severity_threshold"`
+	OnUpload           types.Bool   `tfsdk:"on_upload"`
+	OnProxyFetch       types.Bool   `tfsdk:"on_proxy_fetch"`
+	BlockUntilScanned  types.Bool   `tfsdk:"block_until_scanned"`
+	HoldSeconds        types.Int64  `tfsdk:"hold_seconds"`
+	BlockOnError       types.Bool   `tfsdk:"block_on_error"`
+	BackgroundScanners types.List   `tfsdk:"background_scanners"`
+	Distro             types.String `tfsdk:"distro"`
 }
 
 var (
@@ -137,7 +140,7 @@ var (
 		"scanners": types.ListType{ElemType: types.StringType}, "mode": types.StringType,
 		"severity_threshold": types.StringType, "on_upload": types.BoolType, "on_proxy_fetch": types.BoolType,
 		"block_until_scanned": types.BoolType, "hold_seconds": types.Int64Type, "block_on_error": types.BoolType,
-		"distro": types.StringType,
+		"background_scanners": types.ListType{ElemType: types.StringType}, "distro": types.StringType,
 	}
 )
 
@@ -250,6 +253,11 @@ func (r *repositoryResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						MarkdownDescription: "Quarantine mode: fail closed, blocking downloads of components whose latest scan failed until " +
 							"a retry succeeds. Verdicts become strict: a component stays pending until every selected scanner has scanned " +
 							"its current content. Server default: false. Requires Entrepot 1.2.0 or later."},
+					"background_scanners": schema.ListAttribute{ElementType: types.StringType, Optional: true, Computed: true,
+						MarkdownDescription: "Scanners (from `scanners`) that run in the background: `block_until_scanned` and " +
+							"`hold_seconds` don't wait for them and `block_on_error` ignores their errors. Their findings still " +
+							"quarantine the component once they finish, so later downloads are blocked. For slow scanners such as " +
+							"MetaDefender on large images. Server default: none. Requires Entrepot 1.7.0 or later."},
 					"distro": schema.StringAttribute{Optional: true,
 						MarkdownDescription: "Apt/Yum: distribution for vulnerability matching, e.g. `debian-12`, `rocky-9`."},
 				},
@@ -331,6 +339,16 @@ func (r *repositoryResource) ValidateConfig(ctx context.Context, req resource.Va
 			"docker is only valid for format = \"docker\"")
 	}
 	var s scanModel
+	if objectAs(ctx, m.Scan, &s, &resp.Diagnostics) && !s.BackgroundScanners.IsNull() && !s.BackgroundScanners.IsUnknown() &&
+		!s.Scanners.IsUnknown() && !hasUnknownElement(s.BackgroundScanners) && !hasUnknownElement(s.Scanners) {
+		scanners := stringList(ctx, s.Scanners, &resp.Diagnostics)
+		for _, name := range stringList(ctx, s.BackgroundScanners, &resp.Diagnostics) {
+			if !slices.Contains(scanners, name) {
+				resp.Diagnostics.AddAttributeError(path.Root("scan").AtName("background_scanners"), "Unknown background scanner",
+					fmt.Sprintf("%q is not one of scan.scanners", name))
+			}
+		}
+	}
 	if objectAs(ctx, m.Scan, &s, &resp.Diagnostics) && !s.HoldSeconds.IsNull() && !s.HoldSeconds.IsUnknown() && s.HoldSeconds.ValueInt64() > 0 {
 		quarantine := !s.Mode.IsNull() && !s.Mode.IsUnknown() && s.Mode.ValueString() == "quarantine"
 		blocks := !s.BlockUntilScanned.IsNull() && !s.BlockUntilScanned.IsUnknown() && s.BlockUntilScanned.ValueBool()
@@ -396,6 +414,11 @@ func (r *repositoryResource) input(ctx context.Context, m *repositoryModel, diag
 		}
 		if l := stringList(ctx, s.Scanners, diags); l != nil {
 			ss.Scanners = &l
+		}
+		// Only sent when set, so servers without the setting keep accepting
+		// the request; leaving it out clears it.
+		if l := stringList(ctx, s.BackgroundScanners, diags); len(l) > 0 {
+			ss.BackgroundScanners = &l
 		}
 		if v := strPtr(s.Mode); v != nil {
 			ss.Mode = ptr(client.ScanSettingsMode(*v))
@@ -494,7 +517,9 @@ func (r *repositoryResource) fromAPI(ctx context.Context, rp *client.Repository,
 			BlockUntilScanned: types.BoolValue(deref(s.BlockUntilScanned)),
 			HoldSeconds:       types.Int64Value(int64(deref(s.HoldSeconds))),
 			BlockOnError:      types.BoolValue(deref(s.BlockOnError)),
-			Distro:            strValOrEmpty(s.Distro),
+			// Servers before 1.7.0 omit it: none.
+			BackgroundScanners: listValue(deref(s.BackgroundScanners), false),
+			Distro:             strValOrEmpty(s.Distro),
 		}
 		if s.Mode != nil {
 			sm.Mode = types.StringValue(string(*s.Mode))

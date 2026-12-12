@@ -129,6 +129,7 @@ func (d *repositoryDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 					"block_until_scanned": boolean("Whether downloads are blocked until the first scan completes."),
 					"hold_seconds":        num("How long a download of content still being scanned waits for the verdict (0: refused at once)."),
 					"block_on_error":      boolean("Whether downloads of components whose latest scan failed are blocked (fail closed)."),
+					"background_scanners": strs("Scanners downloads don't wait for; their findings still quarantine (empty before Entrepot 1.7.0)."),
 					"distro":              str("Apt/Yum distribution used for vulnerability matching."),
 				}},
 			"cleanup_policies": strs("Names of the cleanup policies applied (null when none)."),
