@@ -51,6 +51,29 @@ resource "entrepot_repository" "docker_hub" {
   }
 }
 
+# Images pulled from GHCR are checked by ClamAV before they are served, and
+# by MetaDefender in the background: a pull doesn't wait for MetaDefender,
+# which can take minutes on large images, but its findings still quarantine
+# the image so later pulls are blocked. background_scanners requires Entrepot
+# 1.7.0 or later.
+resource "entrepot_repository" "ghcr" {
+  name       = "ghcr"
+  format     = "docker"
+  kind       = "proxy"
+  blob_store = "default"
+  proxy = {
+    remote_url = "https://ghcr.io"
+  }
+  scan = {
+    scanners            = ["clamav", "metadefender"]
+    background_scanners = ["metadefender"]
+    mode                = "quarantine"
+    block_until_scanned = true
+    hold_seconds        = 300
+    block_on_error      = true
+  }
+}
+
 # Internal packages, published by CI.
 resource "entrepot_repository" "npm_internal" {
   name             = "npm-internal"

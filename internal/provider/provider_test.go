@@ -118,3 +118,23 @@ func requireDockerHost(t *testing.T, s *acctest.Server) {
 		t.Fatalf("probe the server for Docker hostnames: HTTP %d: %s", res.StatusCode(), res.Body)
 	}
 }
+
+// requireBackgroundScanners skips tests of scan.backgroundScanners (Entrepot
+// 1.7.0) when the test server is older: it doesn't return the setting.
+func requireBackgroundScanners(t *testing.T, s *acctest.Server) {
+	t.Helper()
+	ctx := context.Background()
+	name := "probe-" + randSuffix()
+	none := []string{}
+	res, err := s.API.CreateRepositoryWithResponse(ctx, client.RepositoryInput{Name: name, Format: client.RepositoryInputFormat("npm"),
+		Kind: client.RepositoryKind("hosted"), BlobStore: "default", Scan: &client.ScanSettings{Scanners: &none}})
+	if err != nil || res.JSON201 == nil {
+		t.Fatalf("probe the server for scan.backgroundScanners: %v %s", err, res.Body)
+	}
+	if _, err := s.API.DeleteRepositoryWithResponse(ctx, name); err != nil {
+		t.Fatalf("delete probe repository: %v", err)
+	}
+	if sc := res.JSON201.Scan; sc == nil || sc.BackgroundScanners == nil {
+		t.Skip("requires Entrepot 1.7.0 or later (scan.backgroundScanners)")
+	}
+}

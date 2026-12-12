@@ -335,3 +335,79 @@ data "entrepot_repository" "test" {
 		},
 	})
 }
+
+func TestAccRepositoryScanBackground(t *testing.T) {
+	s := testServer(t)
+	requireBackgroundScanners(t, s)
+	sfx := randSuffix()
+	cfg := func(scanExtra string) string {
+		return s.ProviderBlock() + fmt.Sprintf(`
+resource "entrepot_scanner" "fast" {
+  name = "bg-fast-%[1]s"
+  type = "grype"
+}
+
+resource "entrepot_scanner" "slow" {
+  name = "bg-slow-%[1]s"
+  type = "trivy"
+}
+
+resource "entrepot_repository" "test" {
+  name       = "bg-npm-%[1]s"
+  format     = "npm"
+  kind       = "hosted"
+  blob_store = "default"
+  scan = {
+    scanners            = [entrepot_scanner.fast.name, entrepot_scanner.slow.name]
+    mode                = "quarantine"
+    block_until_scanned = true
+%[2]s
+  }
+}
+
+data "entrepot_repository" "test" {
+  name = entrepot_repository.test.name
+}`, sfx, scanExtra)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6Factories,
+		Steps: []resource.TestStep{
+			// A background scanner must be one of the repository's scanners.
+			{
+				Config:      cfg(`    background_scanners = ["nope-` + sfx + `"]`),
+				PlanOnly:    true,
+				ExpectError: regexpMust(`"nope-` + sfx + `" is not one of scan.scanners`),
+			},
+			{
+				Config: cfg("    background_scanners = [entrepot_scanner.slow.name]"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("entrepot_repository.test", "scan.background_scanners.#", "1"),
+					resource.TestCheckResourceAttr("entrepot_repository.test", "scan.background_scanners.0", "bg-slow-"+sfx),
+					resource.TestCheckResourceAttr("data.entrepot_repository.test", "scan.background_scanners.#", "1"),
+					resource.TestCheckResourceAttr("data.entrepot_repository.test", "scan.background_scanners.0", "bg-slow-"+sfx),
+				),
+			},
+			{
+				Config: cfg("    background_scanners = [entrepot_scanner.slow.name, entrepot_scanner.fast.name]"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("entrepot_repository.test", plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("entrepot_repository.test", "scan.background_scanners.#", "2"),
+					resource.TestCheckResourceAttr("entrepot_repository.test", "scan.background_scanners.1", "bg-fast-"+sfx),
+				),
+			},
+			{ResourceName: "entrepot_repository.test", ImportState: true, ImportStateId: "bg-npm-" + sfx, ImportStateVerify: true},
+			// Cleared: downloads wait for every scanner again.
+			{
+				Config: cfg("    background_scanners = []"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("entrepot_repository.test", "scan.background_scanners.#", "0"),
+					resource.TestCheckResourceAttr("data.entrepot_repository.test", "scan.background_scanners.#", "0"),
+				),
+			},
+			// Unset keeps the server's value (computed): no diff.
+			{Config: cfg(""), PlanOnly: true},
+		},
+	})
+}

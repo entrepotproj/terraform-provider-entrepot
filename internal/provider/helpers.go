@@ -210,3 +210,13 @@ func check(res any, err error, ok ...int) error {
 	}
 	return client.Check(hr, v.FieldByName("Body").Bytes(), nil, ok...)
 }
+
+// hasUnknownElement reports whether a known list holds an unknown element.
+func hasUnknownElement(l types.List) bool {
+	for _, e := range l.Elements() {
+		if e.IsUnknown() {
+			return true
+		}
+	}
+	return false
+}
