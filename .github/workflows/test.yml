@@ -47,7 +47,7 @@ jobs:
           - { cli: tofu, version: "1.8.*" }
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
