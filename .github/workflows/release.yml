@@ -38,17 +38,20 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
+          # semantic-release 26 and its plugins need Node >= 26.13. Resolve the
+          # newest 26.x instead of an older one the runner may have cached.
+          check-latest: true
       - name: semantic-release
         id: semrel
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
           npx --yes
-          -p semantic-release@25.0.9
-          -p @semantic-release/changelog@7.0.0
-          -p @semantic-release/exec@7.1.0
-          -p conventional-changelog-conventionalcommits@9.3.1
+          -p semantic-release@26.0.3
+          -p @semantic-release/changelog@8.0.0
+          -p @semantic-release/exec@8.0.1
+          -p conventional-changelog-conventionalcommits@10.4.3
           semantic-release
       - name: Keep the release notes for goreleaser
         if: steps.semrel.outputs.published == 'true'
