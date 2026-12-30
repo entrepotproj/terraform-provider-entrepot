@@ -26,6 +26,12 @@ jobs:
         run: |
           (cd internal/client && go generate ./...)
           git diff --exit-code -- internal/client
+      # tfplugindocs uses the Terraform on PATH. Without one it looks up the
+      # latest version through checkpoint-api.hashicorp.com, and the job
+      # fails whenever that service does.
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
       - name: Docs are up to date
         run: |
           go generate ./...
