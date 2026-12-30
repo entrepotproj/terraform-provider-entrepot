@@ -2,6 +2,8 @@ module github.com/entrepotproj/terraform-provider-entrepot
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/hashicorp/terraform-plugin-framework v1.19.0
